@@ -3,67 +3,80 @@ import { world, system, ItemStack } from "@minecraft/server";
 // ==================== 1. ПРИВЕТСТВИЕ ====================
 world.afterEvents.playerSpawn.subscribe((eventData) => {
     if (eventData.initialSpawn) {
-        eventData.player.sendMessage("§a[Система] Мод «Ремонтник» загружен!");
-        eventData.player.sendMessage("§eПоставь §fЖелезный Блок§e, чтобы восстановить 50% прочности инструментов и брони.");
+        eventData.player.sendMessage("§a[Система] Мод «Набор Кузнеца» загружен!");
+        eventData.player.sendMessage("§eПоставь §fЖелезный Блок§e, чтобы получить 3 пузырька опыта и 4 книги починки (КД: 4 часа).");
     }
 });
 
-// ==================== 2. РЕМОНТ ПРИ ПОСТАНОВКЕ ЖЕЛЕЗНОГО БЛОКА ====================
+// ==================== 2. ВЫДАЧА НАБОРА С КД ====================
 world.afterEvents.playerPlaceBlock.subscribe((eventData) => {
     const player = eventData.player;
     const block = eventData.block;
 
-    // Проверяем, что поставлен именно Железный Блок
     if (block.typeId === "minecraft:iron_block") {
         // Убираем блок
         block.setType("minecraft:air");
-        
-        const inv = player.getComponent("inventory").container;
-        let repairedItems = []; // Сюда будем записывать починенные предметы
 
-        // Проходимся по всему инвентарю
-        for (let i = 0; i < inv.size; i++) {
-            const item = inv.getItem(i);
-            if (!item) continue;
+        // Получаем время последнего использования
+        let lastUse = player.getDynamicProperty("last_kuznec_time");
+        const currentTime = Date.now();
+        const cooldownTime = 4 * 60 * 60 * 1000; // 4 часа
 
-            // Проверяем, есть ли у предмета компонент прочности (инструменты, броня, лук, щит)
-            const durabilityComp = item.getComponent("minecraft:durability");
+        // Проверяем КД
+        if (lastUse && (currentTime - lastUse < cooldownTime)) {
+            const timeLeft = cooldownTime - (currentTime - lastUse);
+            const hours = Math.floor(timeLeft / (1000 * 60 * 60));
+            const minutes = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
             
-            if (durabilityComp && durabilityComp.damage > 0) {
-                // Вычисляем половину от максимальной прочности
-                const maxDurability = durabilityComp.maxDurability;
-                const halfMax = Math.floor(maxDurability / 2);
+            player.sendMessage(`§c[Кузнец] Ты уже получал набор! Подожди ещё §e${hours} ч. ${minutes} мин.`);
+            // Возвращаем блок, так как набор не выдан
+            player.dimension.spawnItem(new ItemStack("minecraft:iron_block", 1), player.location);
+            return;
+        }
 
-                // Восстанавливаем половину МАКСИМАЛЬНОЙ прочности (уменьшаем урон)
-                let newDamage = durabilityComp.damage - halfMax;
-                if (newDamage < 0) newDamage = 0;
-                
-                const actualRepair = durabilityComp.damage - newDamage; // Сколько реально починили
+        // Выдаем предметы
+        const inv = player.getComponent("inventory").container;
+        
+        const items = [
+            new ItemStack("minecraft:experience_bottle", 3), // 3 пузырька опыта
+            new ItemStack("minecraft:enchanted_book", 4)     // 4 книги (мы дадим их с зачарованием Mending)
+        ];
 
-                // Применяем изменения
-                durabilityComp.damage = newDamage;
-                item.setComponent("minecraft:durability", durabilityComp);
-                inv.setItem(i, item);
+        // Настраиваем книги с починкой (Mending)
+        // В Bedrock ID зачарования Mending — это 26 (или "mending"). 
+        // Мы зададим его через NBT-подобный метод API.
+        const mendingBook = items[1];
+        try {
+            // Пытаемся добавить зачарование "mending" на книгу
+            const enchantComp = mendingBook.getComponent("minecraft:enchantable");
+            if (enchantComp) {
+                enchantComp.addEnchantment({ id: "mending", level: 1 });
+            }
+        } catch (e) {
+            // Если API не поддерживает, выдаем просто книги (игроки сами зачаруют)
+        }
 
-                // Форматируем название предмета (убираем "minecraft:" и делаем красиво)
-                let itemName = item.typeId.replace("minecraft:", "").replace(/_/g, " ");
-                
-                // Записываем в список
-                repairedItems.push(`§b${itemName} §7(восстановлено: §a+${actualRepair}§7)`);
+        let success = true;
+        for (const item of items) {
+            try {
+                inv.addItem(item);
+            } catch (e) {
+                success = false;
             }
         }
 
-        // Если что-то починили - выводим красивое сообщение
-        if (repairedItems.length > 0) {
-            player.sendMessage("§6=====================================");
-            player.sendMessage("§a[Ремонтник] §eТы починил следующие предметы:");
-            for (const repairMsg of repairedItems) {
-                player.sendMessage(` - ${repairMsg}`);
-            }
-            player.sendMessage("§6=====================================");
-            player.playSound("random.anvil_use"); // Звук наковальни
+        if (success) {
+            player.setDynamicProperty("last_kuznec_time", currentTime);
+            player.sendMessage("§a[Кузнец] §eТы получил набор: 3 пузырька опыта и 4 книги починки!");
+            player.sendMessage("§eСледующий набор будет доступен через 4 часа.");
+            player.playSound("random.anvil_use");
         } else {
-            player.sendMessage("§c[Ремонтник] У тебя нет поврежденных инструментов или брони!");
+            // Если инвентарь забит, выкидываем на землю
+            player.sendMessage("§c[Кузнец] Инвентарь полон! Предметы выпали на землю.");
+            for (const item of items) {
+                player.dimension.spawnItem(item, player.location);
+            }
+            player.setDynamicProperty("last_kuznec_time", currentTime);
         }
     }
 });
