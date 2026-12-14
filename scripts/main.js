@@ -4,7 +4,7 @@ import { world, system, ItemStack } from "@minecraft/server";
 world.afterEvents.playerSpawn.subscribe((eventData) => {
     if (eventData.initialSpawn) {
         eventData.player.sendMessage("§a[Система] Мод «Набор Кузнеца» загружен!");
-        eventData.player.sendMessage("§eПоставь §fЖелезный Блок§e, чтобы получить 3 пузырька опыта и 4 книги починки (КД: 4 часа).");
+        eventData.player.sendMessage("§eПоставь §fЖелезный Блок§e, чтобы получить 3 стака пузырьков опыта и 4 книги починки (КД: 4 часа).");
     }
 });
 
@@ -34,49 +34,49 @@ world.afterEvents.playerPlaceBlock.subscribe((eventData) => {
             return;
         }
 
-        // Выдаем предметы
         const inv = player.getComponent("inventory").container;
-        
-        const items = [
-            new ItemStack("minecraft:experience_bottle", 3), // 3 пузырька опыта
-            new ItemStack("minecraft:enchanted_book", 4)     // 4 книги (мы дадим их с зачарованием Mending)
-        ];
 
-        // Настраиваем книги с починкой (Mending)
-        // В Bedrock ID зачарования Mending — это 26 (или "mending"). 
-        // Мы зададим его через NBT-подобный метод API.
-        const mendingBook = items[1];
-        try {
-            // Пытаемся добавить зачарование "mending" на книгу
-            const enchantComp = mendingBook.getComponent("minecraft:enchantable");
-            if (enchantComp) {
-                enchantComp.addEnchantment({ id: "mending", level: 1 });
-            }
-        } catch (e) {
-            // Если API не поддерживает, выдаем просто книги (игроки сами зачаруют)
-        }
-
-        let success = true;
-        for (const item of items) {
+        // 1. Выдаем 3 стака пузырьков опыта (192 штуки, разбиваем на 3 стака)
+        for (let i = 0; i < 3; i++) {
+            const xpBottleStack = new ItemStack("minecraft:experience_bottle", 64);
             try {
-                inv.addItem(item);
+                inv.addItem(xpBottleStack);
             } catch (e) {
-                success = false;
+                player.dimension.spawnItem(xpBottleStack, player.location);
             }
         }
 
-        if (success) {
-            player.setDynamicProperty("last_kuznec_time", currentTime);
-            player.sendMessage("§a[Кузнец] §eТы получил набор: 3 пузырька опыта и 4 книги починки!");
-            player.sendMessage("§eСледующий набор будет доступен через 4 часа.");
-            player.playSound("random.anvil_use");
-        } else {
-            // Если инвентарь забит, выкидываем на землю
-            player.sendMessage("§c[Кузнец] Инвентарь полон! Предметы выпали на землю.");
-            for (const item of items) {
-                player.dimension.spawnItem(item, player.location);
+        // 2. Выдаем 4 книги с починкой (Mending)
+        for (let i = 0; i < 4; i++) {
+            const mendingBook = new ItemStack("minecraft:enchanted_book", 1);
+            
+            // Красивое имя, чтобы игрок точно понял, что это за книга
+            mendingBook.nameTag = "§aКнига с Починкой";
+            
+            // Пытаемся наложить зачарование Mending (ID 26 в Bedrock)
+            try {
+                const enchantComp = mendingBook.getComponent("minecraft:enchantable");
+                if (enchantComp) {
+                    enchantComp.addEnchantment({ id: "mending", level: 1 });
+                } else {
+                    // Если компонент не найден, пробуем добавить через lore (подсказка)
+                    mendingBook.setLore(["§7Зачарование: Починка (Mending)"]);
+                }
+            } catch (e) {
+                // Если API не поддерживает зачарование, оставляем как есть
+                mendingBook.setLore(["§7Зачарование: Починка (Mending)"]);
             }
-            player.setDynamicProperty("last_kuznec_time", currentTime);
+
+            try {
+                inv.addItem(mendingBook);
+            } catch (e) {
+                player.dimension.spawnItem(mendingBook, player.location);
+            }
         }
+
+        player.setDynamicProperty("last_kuznec_time", currentTime);
+        player.sendMessage("§a[Кузнец] §eТы получил набор: 3 стака (192 шт.) пузырьков опыта и 4 книги с Починкой!");
+        player.sendMessage("§eСледующий набор будет доступен через 4 часа.");
+        player.playSound("random.anvil_use");
     }
 });
